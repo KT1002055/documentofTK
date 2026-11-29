@@ -67,3 +67,164 @@ def simulate(payload):
     result.sort(key=lambda r:r['production'],reverse=True)
     return emit({'demand':float(f.sum()),'production':float(x.sum()),'imports':float(m.sum()),
                  'valueAdded':float(v.sum()),'multiplier':float(x.sum()/f.sum()),'rows':result})
+
+
+# ==================================================
+# 신규 기능 1: 산업연관분석용 6개 엑셀 데이터 등록
+# 기존 교수님 프로그램과 별도로 관리
+# ==================================================
+
+EXT_FILES = {
+    "basic": "io-2023.xlsx",
+    "large": "io-2023-large.xlsx",
+    "medium": "io-2023-medium.xlsx",
+    "small": "io-2023-small.xlsx",
+    "classification": "classification.xlsx",
+    "summary": "io-2023-summary.xlsx"
+}
+
+EXT_LEVELS = {
+    "basic": "기본부문",
+    "large": "통합대분류",
+    "medium": "통합중분류",
+    "small": "통합소분류",
+    "classification": "상품분류표",
+    "summary": "산업연관표 요약"
+}
+
+EXT_COUNTS = {
+    "basic": 380,
+    "large": 33,
+    "medium": 83,
+    "small": 165
+}
+
+EXT_REQUIRED_SHEETS = {
+    "A표_총거래표(생산자)",
+    "A표_수입거래표(생산자)",
+    "A표_국산거래표(생산자)",
+    "총투입계수(A)",
+    "수입투입계수(Am)",
+    "국산투입계수(Ad)",
+    "생산유발계수",
+    "수입유발계수",
+    "부가가치유발계수",
+    "최종수요 항목별 생산유발액",
+    "최종수요 항목별 수입유발액",
+    "최종수요 항목별 부가가치유발액"
+}
+
+# 신규 분석 전용 데이터 저장소
+ext_books = {}
+
+
+def ext_load(key, raw):
+
+    key = str(key)
+
+    if key not in EXT_FILES:
+        raise ValueError("지원하지 않는 파일: " + key)
+
+    wb = openpyxl.load_workbook(
+        io.BytesIO(bytes(raw)),
+        read_only=True,
+        data_only=True
+    )
+
+    try:
+
+        sheet_names = list(wb.sheetnames)
+
+        if key in EXT_COUNTS:
+
+            missing = (
+                EXT_REQUIRED_SHEETS - set(sheet_names)
+            )
+
+            if missing:
+                raise ValueError(
+                    "필수 시트 누락: "
+                    + ", ".join(sorted(missing))
+                )
+
+        elif key == "classification":
+
+            if "부문분류" not in sheet_names:
+                raise ValueError(
+                    "상품분류표 시트 누락"
+                )
+
+        elif key == "summary":
+
+            required = {
+                "1. 총산출 및 구성",
+                "2. 부가가치 및 구성",
+                "5. 수입의존도",
+                "9. 수출률 및 구성",
+                "10. 수입률 및 구성",
+                "11. 생산유발계수",
+                "12. 부가가치유발계수",
+                "13. 수입유발계수",
+                "14. 영향력계수 및 감응도계수"
+            }
+
+            missing = required - set(sheet_names)
+
+            if missing:
+                raise ValueError(
+                    "요약표 필수 시트 누락: "
+                    + ", ".join(sorted(missing))
+                )
+
+        loaded = {
+            name: list(wb[name].values)
+            for name in sheet_names
+        }
+
+    finally:
+
+        wb.close()
+
+    # 신규 데이터만 저장
+    ext_books[key] = loaded
+
+    return emit({
+        "key": key,
+        "file": EXT_FILES[key],
+        "name": EXT_LEVELS[key],
+        "sheetCount": len(sheet_names),
+        "sheets": sheet_names,
+        "loaded": True
+    })
+
+
+# 6개 파일 인식 여부 확인
+def ext_status():
+
+    result = []
+
+    for key, filename in EXT_FILES.items():
+
+        loaded = key in ext_books
+
+        result.append({
+            "key": key,
+            "file": filename,
+            "name": EXT_LEVELS[key],
+            "loaded": loaded,
+            "sheetCount": (
+                len(ext_books[key])
+                if loaded else 0
+            ),
+            "sheets": (
+                list(ext_books[key])
+                if loaded else []
+            )
+        })
+
+    return emit({
+        "total": len(EXT_FILES),
+        "loaded": len(ext_books),
+        "ready": len(ext_books) == len(EXT_FILES),
+        "files": result
+    })
