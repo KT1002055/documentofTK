@@ -488,7 +488,7 @@ if(document.readyState === 'loading'){
           'text-anchor':'middle',
           'font-size':10,
           fill:'currentColor'
-        },num(x,1000000,1));
+        },num(x/1000000,1));
 
         add('text',{
           x:78,
@@ -635,7 +635,7 @@ if(document.readyState === 'loading'){
 
       cards('ext-market-cards',[
         ['선택 상품',r.name,''],
-        ['국내수요액',num(r.domesticDemand),'조원'],
+        ['국내수요액',num(r.domesticDemand/1000000),'조원'],
         ['수입률',num(r.importRate),'%'],
         ['분류 결과',names[r.quadrant],'']
       ]);
@@ -645,7 +645,7 @@ if(document.readyState === 'loading'){
       $('ext-market-interpretation').textContent=
         r.name+' · '+names[r.quadrant]
         +' / 국내수요 중앙값 '
-        +num(data.demandMedian)+'원, 수입률 중앙값 '
+        +num(data.demandMedian/1000000,2)+'원, 수입률 중앙값 '
         +num(data.importRateMedian)+'%. '
         +(!r.eligible
           ?'국내 산출이 없어 포트폴리오 선택 불가.'
