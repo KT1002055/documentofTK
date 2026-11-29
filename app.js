@@ -266,3 +266,493 @@ if(document.readyState === 'loading'){
   bindExtendedLoader();
 
 }
+
+
+// 신규 사업 진출 및 포트폴리오 화면 연결
+(() => {
+  function bind() {
+    const level = $('ext-level');
+    if (!level) return;
+    const ids = ['ext-market-search','ext-market-sector','ext-market-run','ext-portfolio-budget','ext-portfolio-reset', ...Array.from({length:4},(_,i)=>i+1).flatMap(i=>['ext-p-sector-'+i,'ext-p-weight-'+i])];
+    let data = null, seq = 0, portfolioSeq = 0;
+    const num = (v,d=2) => Number(v).toLocaleString('ko-KR',{maximumFractionDigits:d});
+    const hide = () => { $('ext-market-results').hidden=true; $('ext-portfolio-results').hidden=true; portfolioSeq++; };
+
+    function cards(id,items) {
+      $(id).replaceChildren(...items.map(([label,value,unit])=>{
+        const el=text('div',label);
+        el.className='card';
+        el.append(text('strong',value),text('span',unit));
+        return el;
+      }));
+    }
+
+    function bars(id,items) {
+      const max=Math.max(1,...items.map(x=>Math.abs(x[1])));
+      $(id).replaceChildren(...items.map(([label,value,unit])=>{
+        const el=text('div',label+' · '+num(value,4)+' '+unit);
+        el.className='bar';
+        const t=document.createElement('div');
+        t.className='track';
+        const f=document.createElement('div');
+        f.className='fill';
+        f.style.width=(Math.abs(value)/max*100)+'%';
+        t.append(f);
+        el.append(t);
+        return el;
+      }));
+    }
+
+    function validate() {
+      const budget=Number($('ext-portfolio-budget').value), items=[];
+      let sum=0, error='';
+
+      for(let i=1;i<=4;i++) {
+        const code=$('ext-p-sector-'+i).value;
+        const w=Number($('ext-p-weight-'+i).value);
+
+        sum+=w;
+        $('ext-p-amount-'+i).textContent=num(budget*w/100);
+
+        if(!Number.isFinite(w)||w<0||w>100)
+          error='비중은 0~100%여야 합니다.';
+
+        if(w>0){
+          if(!code)
+            error='투자 대상 산업을 선택하세요.';
+
+          items.push({code,amount:budget*w/100});
+        }
+      }
+
+      $('ext-p-total-weight').textContent=num(sum)+'%';
+      $('ext-p-total-amount').textContent=num(budget*sum/100);
+
+      if(!Number.isFinite(budget)||budget<=0)
+        error='양의 투자금을 입력하세요.';
+      else if(Math.abs(sum-100)>1e-8)
+        error='투자 비중 합계는 100%여야 합니다.';
+      else if(new Set(items.map(x=>x.code)).size!==items.length)
+        error='산업 중복 선택은 불가능합니다.';
+
+      $('ext-portfolio-validation').textContent=error||'배분 조건 충족';
+      $('ext-portfolio-run').disabled=!data||!!error;
+
+      return error?null:{level:level.value,budget,items};
+    }
+
+    function filter(){
+      const q=$('ext-market-search').value.trim().toLowerCase();
+      const el=$('ext-market-sector');
+      const prev=el.value;
+
+      options(el,data.rows.filter(r=>
+        (r.code+' '+r.name).toLowerCase().includes(q)
+      ));
+
+      if([...el.options].some(o=>o.value===prev))
+        el.value=prev;
+
+      $('ext-market-run').disabled=!el.value;
+      $('ext-market-results').hidden=true;
+    }
+
+    async function refresh(){
+      const token=++seq;
+      data=null;
+      hide();
+
+      ids.forEach(id=>$(id).disabled=true);
+      validate();
+
+      $('ext-market-status').textContent='경제지표 검증 및 계산 중…';
+      $('ext-portfolio-status').textContent='경제지표 준비 중…';
+
+      try{
+        const d=await call('ext_market',{level:level.value});
+
+        if(token!==seq)return;
+
+        data=d;
+        $('ext-market-search').value='';
+        filter();
+
+        for(let i=1;i<=4;i++){
+          const el=$('ext-p-sector-'+i);
+
+          options(el,[
+            {code:'',name:'선택 안 함'},
+            ...d.rows.filter(r=>r.eligible)
+          ]);
+
+          el.value='';
+          $('ext-p-weight-'+i).value=i===1?100:0;
+        }
+
+        ids.forEach(id=>$(id).disabled=false);
+
+        $('ext-market-status').textContent=
+          d.rows.length+'개 상품 분석 준비 완료';
+
+        $('ext-portfolio-status').textContent=
+          '산업과 투자 비중을 설정하세요.';
+
+        validate();
+
+      }catch(e){
+
+        if(token===seq){
+          $('ext-market-status').textContent=
+            '분석 준비 실패: '+e.message;
+
+          $('ext-portfolio-status').textContent=e.message;
+        }
+      }
+    }
+
+    // ==============================================
+    // 신규 기능 1: 산업별 사업 진출 탐색 그래프
+    // ==============================================
+
+    function chart(r){
+      const ns='http://www.w3.org/2000/svg';
+      const svg=document.createElementNS(ns,'svg');
+
+      svg.setAttribute('viewBox','0 0 760 420');
+      svg.style.width='100%';
+      svg.setAttribute('role','img');
+      svg.setAttribute('aria-label','국내수요액과 수입률 산점도');
+
+      const add=(tag,attrs,label)=>{
+        const e=document.createElementNS(ns,tag);
+
+        Object.entries(attrs).forEach(([k,v])=>
+          e.setAttribute(k,v)
+        );
+
+        if(label!==undefined)
+          e.textContent=label;
+
+        svg.append(e);
+        return e;
+      };
+
+      const lo=Math.min(
+        0,...data.rows.map(x=>x.domesticDemand)
+      );
+
+      const hi=Math.max(
+        lo+1,...data.rows.map(x=>x.domesticDemand)
+      );
+
+      const top=Math.max(
+        100,...data.rows.map(x=>x.importRate)
+      );
+
+      const bottom=Math.min(
+        0,...data.rows.map(x=>x.importRate)
+      );
+
+      const X=v=>85+625*(v-lo)/(hi-lo);
+      const Y=v=>350-310*(v-bottom)/(top-bottom);
+
+      const mx=X(data.demandMedian);
+      const my=Y(data.importRateMedian);
+
+      for(const [x,y,w,h,c] of [
+        [85,40,mx-85,my-40,'#fef3c7'],
+        [mx,40,710-mx,my-40,'#dcfce7'],
+        [85,my,mx-85,350-my,'#e5e7eb'],
+        [mx,my,710-mx,350-my,'#dbeafe']
+      ]){
+        add('rect',{
+          x,y,width:w,height:h,fill:c
+        });
+      }
+
+      add('path',{
+        d:`M85 40 V350 H710 M${mx} 40 V350 M85 ${my} H710`,
+        stroke:'#64748b',
+        fill:'none',
+        'stroke-dasharray':'4 3'
+      });
+
+      for(let i=0;i<=4;i++){
+
+        const x=lo+(hi-lo)*i/4;
+        const y=bottom+(top-bottom)*i/4;
+
+        add('text',{
+          x:X(x),
+          y:370,
+          'text-anchor':'middle',
+          'font-size':10,
+          fill:'currentColor'
+        },num(x,0));
+
+        add('text',{
+          x:78,
+          y:Y(y)+4,
+          'text-anchor':'end',
+          'font-size':11,
+          fill:'currentColor'
+        },num(y,1)+'%');
+      }
+
+      add('text',{
+        x:400,
+        y:405,
+        'text-anchor':'middle',
+        fill:'currentColor'
+      },'국내수요액 (백만원)');
+
+      add('text',{
+        x:85,
+        y:25,
+        fill:'currentColor'
+      },'수입률 (%)');
+
+      for(const d of data.rows){
+
+        const dot=add('circle',{
+          cx:X(d.domesticDemand),
+          cy:Y(d.importRate),
+          r:3,
+          fill:'#64748b',
+          opacity:.65
+        });
+
+        const title=document.createElementNS(ns,'title');
+        title.textContent=d.name;
+        dot.append(title);
+      }
+
+      add('circle',{
+        cx:X(r.domesticDemand),
+        cy:Y(r.importRate),
+        r:7,
+        fill:'#dc2626',
+        stroke:'white',
+        'stroke-width':2
+      });
+
+      $('ext-market-chart').replaceChildren(svg);
+    }
+
+    level.onchange=refresh;
+
+    $('ext-market-search').oninput=()=>{
+      if(data)filter();
+    };
+
+    $('ext-market-sector').onchange=()=>{
+      $('ext-market-results').hidden=true;
+    };
+
+    $('ext-market-run').onclick=()=>{
+
+      if(!data)return;
+
+      const r=data.rows.find(
+        x=>x.code===$('ext-market-sector').value
+      );
+
+      if(!r)return;
+
+      const names=[
+        '',
+        '수입대체 탐색형',
+        '틈새 수입대체형',
+        '소규모 시장형',
+        '국내 공급 중심형'
+      ];
+
+      cards('ext-market-cards',[
+        ['선택 상품',r.name,''],
+        ['국내수요액',num(r.domesticDemand),'백만원'],
+        ['수입률',num(r.importRate),'%'],
+        ['분류 결과',names[r.quadrant],'']
+      ]);
+
+      chart(r);
+
+      $('ext-market-interpretation').textContent=
+        r.name+' · '+names[r.quadrant]
+        +' / 국내수요 중앙값 '
+        +num(data.demandMedian)+'백만원, 수입률 중앙값 '
+        +num(data.importRateMedian)+'%. '
+        +(!r.eligible
+          ?'국내 산출이 없어 포트폴리오 선택 불가.'
+          :'');
+
+      $('ext-market-results').hidden=false;
+    };
+
+    // ==============================================
+    // 신규 기능 2: 산업별 투자 포트폴리오
+    // ==============================================
+
+    const changed=()=>{
+      portfolioSeq++;
+      $('ext-portfolio-results').hidden=true;
+      validate();
+    };
+
+    for(let i=1;i<=4;i++){
+
+      $('ext-p-sector-'+i).onchange=changed;
+      $('ext-p-weight-'+i).oninput=changed;
+
+    }
+
+    $('ext-portfolio-budget').oninput=changed;
+
+    $('ext-portfolio-reset').onclick=()=>{
+
+      for(let i=1;i<=4;i++){
+
+        $('ext-p-sector-'+i).value='';
+        $('ext-p-weight-'+i).value=i===1?100:0;
+
+      }
+
+      $('ext-portfolio-budget').value=100;
+      changed();
+    };
+
+    $('ext-portfolio-run').onclick=async()=>{
+
+      const p=validate();
+
+      if(!p)return;
+
+      const token=++portfolioSeq;
+
+      $('ext-portfolio-run').disabled=true;
+      $('ext-portfolio-results').hidden=true;
+      $('ext-portfolio-status').textContent='계산 중…';
+
+      try{
+
+        const r=await call('ext_portfolio',p);
+
+        if(token!==portfolioSeq)return;
+
+        const a=r.averages;
+        const b=r.benchmarks;
+
+        bars(
+          'ext-portfolio-allocation',
+          r.rows.map(x=>[x.name,x.weight*100,'%'])
+        );
+
+        // A. 수익성 관련 산업구조
+
+        cards('ext-profit-cards',[
+          ['영업잉여율',num(a.operatingSurplusRate),'%'],
+          ['부가가치율',num(a.valueAddedRate),'%']
+        ]);
+
+        // B. 공급망 의존성 및 산업연계성
+
+        cards('ext-risk-cards',[
+          ['수입의존도',num(a.importDependence),'%'],
+          ['중간투입률',num(a.intermediateRate),'%'],
+          ['영향력계수',num(a.backward,4),''],
+          ['감응도계수',num(a.forward,4),''],
+          ['수입유발계수',num(a.importCoefficient,4),'원/원']
+        ]);
+
+        $('ext-risk-chart').textContent=
+          '전산업 비교 기준(연장표): 수입의존도 '
+          +num(b.importDependence)
+          +'%, 수입유발계수 '
+          +num(b.importCoefficient,4)
+          +', 영향력·감응도 1. '
+          +'수치는 투자비중 가중평균이며 위기 확률이 아닙니다.';
+
+        // C. 국민경제 파급효과
+
+        const impacts=[
+          ['생산유발액',r.production,'백만원'],
+          ['부가가치유발액',r.valueAdded,'백만원'],
+          ['수입유발액',r.imports,'백만원']
+        ];
+
+        cards(
+          'ext-impact-cards',
+          impacts.map(([n,v,u])=>[n,num(v),u])
+        );
+
+        bars('ext-impact-chart',impacts);
+
+        $('ext-portfolio-rows').replaceChildren(
+          ...r.rows.map(x=>{
+
+            const tr=document.createElement('tr');
+
+            [
+              x.name,
+              num(x.weight*100),
+              num(x.amount),
+              num(x.productionEffect),
+              num(x.valueAddedEffect),
+              num(x.importEffect)
+            ].forEach(v=>tr.append(text('td',v)));
+
+            return tr;
+          })
+        );
+
+        $('ext-portfolio-results').hidden=false;
+        $('ext-portfolio-status').textContent='계산 완료';
+
+      }catch(e){
+
+        if(token===portfolioSeq)
+          $('ext-portfolio-status').textContent=
+            '계산 실패: '+e.message;
+
+      }finally{
+
+        if(token===portfolioSeq)
+          validate();
+
+      }
+    };
+
+    // ==============================================
+    // 기존 로더 완료 후 신규 기능 활성화
+    // ==============================================
+
+    const button=$('load-extended');
+
+    const original=button.onclick||loadExtendedWorkbooks;
+
+    button.onclick=async function(e){
+
+      await original.call(this,e);
+
+      if(extReady){
+
+        level.disabled=false;
+        await refresh();
+
+      }
+    };
+
+    if(extReady){
+
+      level.disabled=false;
+      refresh();
+
+    }
+  }
+
+  if(document.readyState==='loading')
+    document.addEventListener('DOMContentLoaded',bind);
+  else
+    bind();
+
+})();
+
