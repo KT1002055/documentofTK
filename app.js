@@ -488,7 +488,7 @@ if(document.readyState === 'loading'){
           'text-anchor':'middle',
           'font-size':10,
           fill:'currentColor'
-        },num(x,0));
+        },num(x,1000000,1));
 
         add('text',{
           x:78,
