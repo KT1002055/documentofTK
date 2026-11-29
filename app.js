@@ -645,7 +645,7 @@ if(document.readyState === 'loading'){
       $('ext-market-interpretation').textContent=
         r.name+' · '+names[r.quadrant]
         +' / 국내수요 중앙값 '
-        +num(data.demandMedian/1000000,2)+'원, 수입률 중앙값 '
+        +num(data.demandMedian/1000000,2)+'조원, 수입률 중앙값 '
         +num(data.importRateMedian)+'%. '
         +(!r.eligible
           ?'국내 산출이 없어 포트폴리오 선택 불가.'
