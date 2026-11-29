@@ -228,3 +228,10 @@ def ext_status():
         "ready": len(ext_books) == len(EXT_FILES),
         "files": result
     })
+
+    return emit({
+        "total": len(EXT_FILES),
+        "loaded": len(ext_books),
+        "ready": len(ext_books) == len(EXT_FILES),
+        "files": result
+    })
