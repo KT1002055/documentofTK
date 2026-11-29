@@ -229,9 +229,295 @@ def ext_status():
         "files": result
     })
 
+
+# ==================================================
+# 신규 기능: 2023년 사업 진출 및 자금배분 분석
+# ==================================================
+
+def ext_analysis_data(level):
+    if level not in ('basic', 'large', 'medium', 'small'):
+        raise ValueError('지원하지 않는 분류입니다.')
+    if not all(k in ext_books for k in EXT_FILES):
+        raise ValueError('6개 Excel 파일을 먼저 인식하세요.')
+    b = ext_books[level]
+    total = b['A표_총거래표(생산자)']
+    if '백만원' not in str(total[3][0]):
+        raise ValueError('금액 단위 검증 실패')
+    n = EXT_COUNTS[level]
+    cs = [str(c) for c in total[4][2:2+n]]
+    if len(set(cs)) != n or str(total[4][2+n]) != '9090':
+        raise ValueError('상품코드 검증 실패')
+
+    # 상품분류표의 병합 셀은 직전 분류를 이어받음
+    mapping = {}
+    current = {}
+
+    for r in ext_books['classification']['부문분류'][3:]:
+        if not r[0] or not str(r[0]).isdigit() or len(str(r[0])) != 4 or int(r[0]) >= 9000:
+            continue
+        for k, j in [('basic',0),('small',2),('medium',4),('large',6)]:
+            if r[j] is not None:
+                current[k] = {
+                    'code':str(r[j]),
+                    'name':str(r[j+1]).strip()
+                }
+        if len(current) == 4:
+            mapping[str(r[0])] = dict(current)
+
+    if len(mapping) != EXT_COUNTS['basic']:
+        raise ValueError('상품분류표 기본부문 수 검증 실패')
+
+    groups = {c:[] for c in cs}
+
+    for bc, path in mapping.items():
+        c = path[level]['code']
+        if c not in groups:
+            raise ValueError('상품분류표 코드 불일치: '+c)
+        groups[c].append(bc)
+
+    def indexes(rows):
+        return (
+            {str(r[0]):i for i,r in enumerate(rows[6:],6) if r[0] is not None},
+            {str(c):i for i,c in enumerate(rows[4]) if c is not None}
+        )
+
+    def get(rows, ri, ci, r, c):
+        v = rows[ri[r]][ci[c]]
+        if not isinstance(v,(int,float)) or not np.isfinite(v):
+            raise ValueError('비수치 또는 결측: '+r+'/'+c)
+        return float(v)
+
+    ri,ci = indexes(total)
+
+    basic = ext_books['basic']['A표_총거래표(생산자)']
+    bri,bci = indexes(basic)
+
+    matrices = {}
+
+    for s in (
+        '생산유발계수',
+        '수입유발계수',
+        '부가가치유발계수',
+        '수입투입계수(Am)',
+        '국산투입계수(Ad)'
+    ):
+        rows = b[s]
+        rr,cc = indexes(rows)
+        matrices[s] = np.array([
+            [get(rows,rr,cc,r,c) for c in cs]
+            for r in cs
+        ])
+
+    l = matrices['생산유발계수']
+    m = matrices['수입유발계수']
+    v = matrices['부가가치유발계수']
+    am = matrices['수입투입계수(Am)']
+    ad = matrices['국산투입계수(Ad)']
+
+    pc = l.sum(axis=0)
+    mc = m.sum(axis=0)
+    vc = v.sum(axis=0)
+
+    if max(
+        np.max(np.abs((np.eye(n)-ad)@l-np.eye(n))),
+        np.max(np.abs(am@l-m))
+    ) > 1e-8:
+        raise ValueError('유발계수 행렬 검증 실패')
+
+    a = b['총투입계수(A)']
+    ar,ac = indexes(a)
+
+    out = []
+
+    for i,c in enumerate(cs):
+
+        def t(k):
+            return get(total,ri,ci,c,k)
+
+        def rate(k):
+            return 100*get(a,ar,ac,k,c)
+
+        supply = t('9390')
+        output = t('9310')
+        demand = t('9290')-t('9140')
+
+        for k in ('9290','9140','9310','9329','9390'):
+            if abs(
+                t(k)-sum(
+                    get(basic,bri,bci,bc,k)
+                    for bc in groups[c]
+                )
+            ) > 1:
+                raise ValueError('기본부문 합계 불일치: '+c+'/'+k)
+
+        if supply <= 0:
+            raise ValueError('총공급액 오류: '+c)
+
+        out.append({
+            'code':c,
+            'name':str(total[ri[c]][1]).strip(),
+            'domesticDemand':demand,
+            'output':output,
+            'imports':t('9329'),
+            'importRate':100*t('9329')/supply,
+            'valueAddedRate':rate('9690') if output>0 else None,
+            'operatingSurplusRate':rate('9621') if output>0 else None,
+            'intermediateRate':rate('9590') if output>0 else None,
+            'importDependence':float(100*am[:,i].sum()) if output>0 else None,
+            'productionCoefficient':float(pc[i]),
+            'importCoefficient':float(mc[i]),
+            'valueAddedCoefficient':float(vc[i]),
+            'backward':float(pc[i]/pc.mean()),
+            'forward':float(l[i,:].sum()/pc.mean()),
+            'eligible':output>0,
+            'basicCount':len(groups[c])
+        })
+
+    summary = ext_books['summary']
+
+    def benchmark(sheet,col):
+        for r in summary[sheet]:
+            if len(r)>col and ''.join(str(r[1]).split()).rstrip('1)')=='전산업':
+                return float(r[col])
+        raise ValueError('연장표 전산업 기준 누락: '+sheet)
+
+    refs = {
+        'importRate':benchmark('10. 수입률 및 구성',14),
+        'importDependence':benchmark('5. 수입의존도',11),
+        'productionCoefficient':benchmark('11. 생산유발계수',11),
+        'valueAddedCoefficient':benchmark('12. 부가가치유발계수',11),
+        'importCoefficient':benchmark('13. 수입유발계수',11),
+        'backward':1.0,
+        'forward':1.0
+    }
+
+    if abs(
+        100*sum(x['imports'] for x in out)
+        /sum(get(total,ri,ci,c,'9390') for c in cs)
+        -refs['importRate']
+    ) > 0.01:
+        raise ValueError('연장표 수입률 검증 실패')
+
+    return out,refs
+
+
+# ==================================================
+# 신규 기능 1: 산업별 사업 진출 탐색
+# ==================================================
+
+def ext_market(level):
+
+    rows,refs = ext_analysis_data(level)
+
+    dx = float(np.median([
+        r['domesticDemand'] for r in rows
+    ]))
+
+    ry = float(np.median([
+        r['importRate'] for r in rows
+    ]))
+
+    for r in rows:
+
+        high_d = r['domesticDemand'] > dx
+        high_r = r['importRate'] > ry
+
+        r['quadrant'] = (
+            1 if high_d and high_r
+            else 2 if high_r
+            else 4 if high_d
+            else 3
+        )
+
     return emit({
-        "total": len(EXT_FILES),
-        "loaded": len(ext_books),
-        "ready": len(ext_books) == len(EXT_FILES),
-        "files": result
+        'level':level,
+        'unit':'백만원',
+        'rows':rows,
+        'demandMedian':dx,
+        'importRateMedian':ry,
+        'benchmarks':refs
+    })
+
+
+# ==================================================
+# 신규 기능 2: 산업별 투자 포트폴리오 분석
+# ==================================================
+
+def ext_portfolio(payload):
+
+    p = json.loads(payload)
+
+    rows,refs = ext_analysis_data(p['level'])
+
+    by_code = {r['code']:r for r in rows}
+
+    budget = float(p['budget'])
+    items = p['items']
+
+    if not np.isfinite(budget) or budget<=0 or not 1<=len(items)<=4:
+        raise ValueError('양의 총자금과 1~4개 상품을 입력하세요.')
+
+    selected = []
+    seen = set()
+
+    for item in items:
+
+        code = str(item['code'])
+        amount = float(item['amount'])
+
+        if code in seen or code not in by_code or not by_code[code]['eligible']:
+            raise ValueError('중복 또는 선택 불가능한 상품: '+code)
+
+        if not np.isfinite(amount) or amount<=0:
+            raise ValueError('배분액은 양수여야 합니다.')
+
+        seen.add(code)
+
+        selected.append(
+            dict(
+                by_code[code],
+                amount=amount,
+                weight=amount/budget
+            )
+        )
+
+    if not np.isclose(
+        sum(r['amount'] for r in selected),
+        budget,
+        rtol=0,
+        atol=1e-7
+    ):
+        raise ValueError('배분액 합계가 총자금과 다릅니다.')
+
+    keys = (
+        'productionCoefficient',
+        'importCoefficient',
+        'valueAddedCoefficient',
+        'valueAddedRate',
+        'operatingSurplusRate',
+        'intermediateRate',
+        'importDependence',
+        'backward',
+        'forward'
+    )
+
+    averages = {
+        k:sum(r['weight']*r[k] for r in selected)
+        for k in keys
+    }
+
+    for r in selected:
+        for k in ('production','import','valueAdded'):
+            r[k+'Effect'] = r['amount']*r[k+'Coefficient']
+
+    return emit({
+        'level':p['level'],
+        'unit':'백만원',
+        'budget':budget,
+        'rows':selected,
+        'averages':averages,
+        'benchmarks':refs,
+        'production':budget*averages['productionCoefficient'],
+        'imports':budget*averages['importCoefficient'],
+        'valueAdded':budget*averages['valueAddedCoefficient']
     })
