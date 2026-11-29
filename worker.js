@@ -86,7 +86,64 @@ async function handle({id,type,payload}) {
 
       result=py.runPython('ext_status()');
 
-    // 기존 최종수요 충격 분석 기능
+    
+    // ==============================================
+    // 신규 기능 1: 수입대체형 사업 진출 탐색
+    // ==============================================
+    } else if(type==='ext_market') {
+
+      if(!py)
+        throw Error('Python 실행 환경이 준비되지 않았습니다.');
+
+      if(!['large','medium','small'].includes(payload.level))
+        throw Error('지원하지 않는 산업분류입니다.');
+
+      py.globals.set(
+        'ext_level_input',
+        payload.level
+      );
+
+      try {
+
+        result=await py.runPythonAsync(
+          'ext_market(ext_level_input)'
+        );
+
+      } finally {
+
+        py.globals.delete('ext_level_input');
+
+      }
+
+    // ==============================================
+    // 신규 기능 2: 산업별 투자 포트폴리오 분석
+    // ==============================================
+    } else if(type==='ext_portfolio') {
+
+      if(!py)
+        throw Error('Python 실행 환경이 준비되지 않았습니다.');
+
+      if(!['large','medium','small'].includes(payload.level))
+        throw Error('지원하지 않는 산업분류입니다.');
+
+      py.globals.set(
+        'ext_portfolio_input',
+        JSON.stringify(payload)
+      );
+
+      try {
+
+        result=await py.runPythonAsync(
+          'ext_portfolio(ext_portfolio_input)'
+        );
+
+      } finally {
+
+        py.globals.delete('ext_portfolio_input');
+
+      }
+
+// 기존 최종수요 충격 분석 기능
     } else {
 
       py.globals.set(
