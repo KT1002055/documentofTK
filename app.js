@@ -55,3 +55,214 @@ $('load-basic').onclick=async()=>{
   if($('sheet').disabled){button.disabled=false;button.textContent='기본부문 다시 불러오기';}
  }
 };
+
+
+
+// ==================================================
+// 신규 분석 기능: 6개 엑셀 파일 불러오기
+// 기존 기본부문 분석 기능과 별도로 관리
+// ==================================================
+
+const extFiles = [
+  {key:'basic', file:'io-2023.xlsx', name:'기본부문'},
+  {key:'large', file:'io-2023-large.xlsx', name:'통합대분류'},
+  {key:'medium', file:'io-2023-medium.xlsx', name:'통합중분류'},
+  {key:'small', file:'io-2023-small.xlsx', name:'통합소분류'},
+  {key:'classification', file:'classification.xlsx', name:'상품분류표'},
+  {key:'summary', file:'io-2023-summary.xlsx', name:'산업연관표 요약'}
+];
+
+let extReady = false;
+let extLoading = false;
+let extFileResults = [];
+
+// 신규 분석용 데이터 불러오기
+async function loadExtendedWorkbooks(){
+
+  if(extLoading) return;
+
+  const status = $('ext-status');
+  const button = $('load-extended');
+
+  // 기존 Python 실행 환경 확인
+  if(!worker || $('sheet').disabled){
+    status.textContent =
+      '먼저 기존 기본부문 불러오기를 완료하세요.';
+    return;
+  }
+
+  const activeWorker = worker;
+
+  extLoading = true;
+  extReady = false;
+  extFileResults = [];
+
+  button.disabled = true;
+  button.textContent = '데이터 불러오는 중…';
+
+  renderExtendedStatus();
+
+  try {
+
+    // 6개 엑셀 파일을 순서대로 불러오기
+    for(const item of extFiles){
+
+      status.textContent =
+        item.name + ' 데이터 읽는 중…';
+
+      try {
+
+        const response = await fetch(
+          './data/' + item.file
+        );
+
+        if(!response.ok){
+          throw Error('HTTP ' + response.status);
+        }
+
+        const buffer = await response.arrayBuffer();
+
+        if(worker !== activeWorker){
+          throw Error('기본 데이터가 다시 초기화되었습니다.');
+        }
+
+        const info = await call('ext_load', {
+          key: item.key,
+          raw: buffer
+        });
+
+        extFileResults.push({
+          ...item,
+          loaded: true,
+          sheetCount: info.sheetCount
+        });
+
+      }catch(error){
+
+        extFileResults.push({
+          ...item,
+          loaded: false,
+          error: error.message
+        });
+
+      }
+
+      renderExtendedStatus();
+
+    }
+
+    // Python에서 최종 인식 여부 확인
+    const info = await call('ext_status');
+
+    extReady = worker === activeWorker
+      && info.ready
+      && extFileResults.length === extFiles.length
+      && extFileResults.every(f => f.loaded);
+
+    if(extReady){
+
+      status.textContent =
+        '준비 완료 · 6개 엑셀 파일 · '
+        + info.files.reduce(
+          (sum,f) => sum + f.sheetCount, 0
+        )
+        + '개 시트 인식';
+
+      button.textContent = '전체 데이터 인식 완료';
+
+    }else{
+
+      status.textContent =
+        '일부 파일의 인식에 실패했습니다.';
+
+      button.textContent = '다시 불러오기';
+
+    }
+
+  }catch(error){
+
+    status.textContent =
+      '신규 데이터 로딩 실패: ' + error.message;
+
+    button.textContent = '다시 불러오기';
+
+  }finally{
+
+    extLoading = false;
+    button.disabled = extReady;
+
+    if(worker === activeWorker && !$('sheet').disabled){
+      $('status').textContent =
+        '기본부문 분석 준비 완료';
+    }
+
+  }
+
+}
+
+// 신규 데이터 인식 상태 표시
+function renderExtendedStatus(){
+
+  const target = $('ext-file-list');
+
+  if(!target) return;
+
+  target.replaceChildren(
+    ...extFiles.map(item => {
+
+      const info = extFileResults.find(
+        f => f.key === item.key
+      );
+
+      let message = '대기 중';
+
+      if(info){
+
+        message = info.loaded
+          ? '인식 완료 · ' + info.sheetCount + '개 시트'
+          : '인식 실패 · ' + info.error;
+
+      }
+
+      const row = document.createElement('tr');
+
+      row.append(
+        text('td', item.name),
+        text('td', item.file),
+        text('td', message)
+      );
+
+      return row;
+
+    })
+  );
+
+}
+
+// 신규 분석 버튼 연결
+function bindExtendedLoader(){
+
+  const button = $('load-extended');
+
+  if(button){
+
+    button.onclick = loadExtendedWorkbooks;
+
+    renderExtendedStatus();
+
+  }
+
+}
+
+if(document.readyState === 'loading'){
+
+  document.addEventListener(
+    'DOMContentLoaded',
+    bindExtendedLoader
+  );
+
+}else{
+
+  bindExtendedLoader();
+
+}
