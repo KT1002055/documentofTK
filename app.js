@@ -504,7 +504,7 @@ if(document.readyState === 'loading'){
         y:405,
         'text-anchor':'middle',
         fill:'currentColor'
-      },'국내수요액 (백만원)');
+      },'국내수요액 (조원)');
 
       add('text',{
         x:85,
@@ -537,6 +537,72 @@ if(document.readyState === 'loading'){
       });
 
       $('ext-market-chart').replaceChildren(svg);
+      // 사분면별 경제학적 의미 및 분류 기준
+      const legend=document.createElement('div');
+
+      legend.style.cssText=
+        'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px;';
+
+      const quadrants=[
+        [
+          '#fef3c7',
+          'Ⅱ. 틈새 수입대체형',
+          '국내수요 낮음 · 수입률 높음',
+          '시장 규모는 상대적으로 작지만 특정 수입품의 대체 가능성을 탐색할 수 있는 산업.'
+        ],
+        [
+          '#dcfce7',
+          'Ⅰ. 수입대체 탐색형',
+          '국내수요 높음 · 수입률 높음',
+          '국내시장 규모와 수입 비중이 모두 높아 수입대체 사업의 검토 대상이 될 수 있는 산업.'
+        ],
+        [
+          '#e5e7eb',
+          'Ⅲ. 소규모 시장형',
+          '국내수요 낮음 · 수입률 낮음',
+          '국내시장 규모와 수입 비중이 모두 상대적으로 낮은 산업.'
+        ],
+        [
+          '#dbeafe',
+          'Ⅳ. 국내 공급 중심형',
+          '국내수요 높음 · 수입률 낮음',
+          '국내시장 규모가 크고 국내 공급 비중이 상대적으로 높은 산업.'
+        ]
+      ];
+
+      for(const [color,name,condition,description] of quadrants){
+
+        const box=document.createElement('div');
+
+        box.style.cssText=
+          'background:'+color+';padding:16px;border-radius:8px;color:#183247;';
+
+        box.append(text('strong',name));
+
+        const criteria=text('p',condition);
+        criteria.style.cssText=
+          'font-size:14px;font-weight:600;margin:8px 0;';
+
+        const detail=text('p',description);
+        detail.style.cssText=
+          'font-size:14px;line-height:1.6;margin:0;';
+
+        box.append(criteria,detail);
+        legend.append(box);
+      }
+
+      $('ext-market-chart').append(legend);
+
+      const note=text(
+        'p',
+        '분류 기준: 선택한 산업분류 내 국내수요액과 수입률의 중앙값을 기준으로 구분합니다. 중앙값과 동일한 경우 낮은 영역에 포함합니다. 본 분석은 상대적인 시장 구조를 평가하며 실제 사업의 수익성이나 성공 가능성을 보장하지 않습니다.'
+      );
+
+      note.style.cssText=
+        'font-size:13px;line-height:1.7;color:#64748b;margin-top:14px;';
+
+      $('ext-market-chart').append(note);
+
     }
 
     level.onchange=refresh;
@@ -569,7 +635,7 @@ if(document.readyState === 'loading'){
 
       cards('ext-market-cards',[
         ['선택 상품',r.name,''],
-        ['국내수요액',num(r.domesticDemand),'백만원'],
+        ['국내수요액',num(r.domesticDemand),'조원'],
         ['수입률',num(r.importRate),'%'],
         ['분류 결과',names[r.quadrant],'']
       ]);
@@ -579,7 +645,7 @@ if(document.readyState === 'loading'){
       $('ext-market-interpretation').textContent=
         r.name+' · '+names[r.quadrant]
         +' / 국내수요 중앙값 '
-        +num(data.demandMedian)+'백만원, 수입률 중앙값 '
+        +num(data.demandMedian)+'원, 수입률 중앙값 '
         +num(data.importRateMedian)+'%. '
         +(!r.eligible
           ?'국내 산출이 없어 포트폴리오 선택 불가.'
