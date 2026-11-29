@@ -1,4 +1,3 @@
-
 // Python 실행 환경 설정
 const BASE = 'https://cdn.jsdelivr.net/pyodide/v0.27.7/full/';
 let py;
@@ -21,7 +20,7 @@ async function handle({id,type,payload}) {
         "import micropip\nawait micropip.install('openpyxl==3.1.5')"
       );
 
-      const response=await fetch('./model.py');
+      const response=await fetch('./model.py', {cache:'no-store'});
 
       if(!response.ok)
         throw Error('model.py를 불러올 수 없습니다.');
