@@ -822,3 +822,532 @@ if(document.readyState === 'loading'){
 
 })();
 
+// ==================================================
+// 신규 기능 3: 산업별 비용 충격 및 가격 파급효과
+// ==================================================
+
+(() => {
+
+  function bindPriceModel(){
+
+    const level = $('ext-price-level');
+    if(!level) return;
+
+    const type = $('ext-price-type');
+    const search = $('ext-price-search');
+    const sector = $('ext-price-sector');
+    const shock = $('ext-price-shock');
+    const run = $('ext-price-run');
+    const reset = $('ext-price-reset');
+    const status = $('ext-price-status');
+    const results = $('ext-price-results');
+
+    let data = null;
+    let seq = 0;
+    let busy = false;
+
+    const num = (v,d=4) =>
+      Number(v).toLocaleString('ko-KR',{
+        maximumFractionDigits:d
+      });
+
+    const signed = v =>
+      (v>0?'+':'') + num(v);
+
+    const controls = [
+      level,type,search,sector,shock,run,reset
+    ];
+
+    // 기존 분석 결과 숨기기
+    function invalidate(){
+
+      seq++;
+      busy = false;
+      results.hidden = true;
+
+    }
+
+    // 입력값 검증
+    function validate(){
+
+      const value = Number(shock.value);
+
+      const valid =
+        extReady &&
+        data &&
+        sector.value !== '' &&
+        shock.value.trim() !== '' &&
+        Number.isFinite(value) &&
+        value >= -100;
+
+      run.disabled = !valid || busy;
+
+      return valid;
+
+    }
+
+    // 충격 유형별 설명
+    function guide(){
+
+      const guides = {
+
+        import:
+          '선택한 수입품의 가격 변화율을 입력하세요.',
+
+        wage:
+          '선택 산업의 임금 변화율을 입력하세요. 노동투입량은 일정하다고 가정합니다.',
+
+        cost:
+          '기준 산출가격 대비 외생적 단위비용 변화율을 입력하세요.'
+
+      };
+
+      $('ext-price-guide').textContent =
+        guides[type.value] +
+        ' 양수는 상승, 음수는 하락을 의미합니다.';
+
+    }
+
+    // 산업 및 상품 검색
+    function filter(){
+
+      if(!data) return;
+
+      const q = search.value.trim().toLowerCase();
+      const prev = sector.value;
+
+      const rows = data.rows.filter(r => {
+
+        const match =
+          (r.code+' '+r.name)
+          .toLowerCase().includes(q);
+
+        const eligible =
+          type.value === 'import'
+            ? r.imports > 0
+            : r.eligible;
+
+        return match && eligible;
+
+      });
+
+      options(sector,rows);
+
+      if(rows.some(r=>r.code===prev))
+        sector.value=prev;
+
+      validate();
+
+      status.textContent = rows.length
+        ? rows.length+'개 상품 선택 가능'
+        : '선택 가능한 상품이 없습니다.';
+
+    }
+
+    // 산업분류 변경 시 기존 자료 재활용
+    async function refresh(){
+
+      invalidate();
+
+      const token = seq;
+
+      data = null;
+
+      controls.forEach(el=>el.disabled=true);
+
+      status.textContent =
+        '산업별 경제지표 불러오는 중…';
+
+      try{
+
+        const d = await call('ext_market',{
+          level:level.value
+        });
+
+        if(token!==seq) return;
+
+        data = d;
+
+        search.value = '';
+
+        controls.forEach(el=>el.disabled=false);
+
+        guide();
+        filter();
+
+      }catch(e){
+
+        if(token!==seq) return;
+
+        level.disabled = false;
+        reset.disabled = false;
+
+        status.textContent =
+          '분석 준비 실패: '+e.message;
+
+      }
+
+    }
+
+    // A. 분석 결과 요약 카드
+    function renderCards(r){
+
+      const top = r.rows[0];
+
+      const types = {
+        import:'수입물가 변화',
+        wage:'임금 변화',
+        cost:'외생적 단위비용 변화'
+      };
+
+      const items = [
+
+        ['충격 대상',r.name,''],
+
+        ['충격 유형',types[r.shockType],''],
+
+        ['입력 변화율',signed(r.shock),'%'],
+
+        [
+          '총산출액 가중평균 가격 변화율',
+          signed(r.average),
+          '%'
+        ],
+
+        [
+          '최대 영향 산업',
+          top ? top.name : '없음',
+          ''
+        ],
+
+        [
+          '최대 가격 변화율',
+          top ? signed(top.total) : '0',
+          '%'
+        ]
+
+      ];
+
+      $('ext-price-cards').replaceChildren(
+        ...items.map(([label,value,unit])=>{
+
+          const el = text('div',label);
+          el.className = 'card';
+
+          el.append(
+            text('strong',value),
+            text('span',unit)
+          );
+
+          return el;
+
+        })
+      );
+
+    }
+
+    // B. 직접·간접 가격 파급효과 그래프
+    function renderChart(rows){
+
+      const target = $('ext-price-chart');
+      target.replaceChildren();
+
+      const top = rows.slice(0,10);
+
+      const max = Math.max(
+        0.000001,
+        ...top.map(r=>
+          Math.abs(r.direct)+Math.abs(r.indirect)
+        )
+      );
+
+      const legend = text(
+        'p',
+        '■ 직접효과(파란색)   ■ 간접효과(주황색)'
+      );
+
+      target.append(legend);
+
+      for(const r of top){
+
+        const item = document.createElement('div');
+
+        item.style.cssText =
+          'margin:16px 0;';
+
+        const label = text(
+          'div',
+          r.name+' · 총효과 '+signed(r.total)+'%'
+        );
+
+        label.style.fontWeight='600';
+
+        const track = document.createElement('div');
+
+        track.style.cssText =
+          'display:flex;position:relative;'+
+          'height:24px;background:#e5e7eb;'+
+          'border-radius:4px;overflow:hidden;'+
+          'margin:6px 0;';
+
+        // 중앙의 0을 기준으로 양수·음수 구분
+        const left = document.createElement('div');
+        const right = document.createElement('div');
+
+        left.style.cssText =
+          'width:50%;display:flex;'+
+          'flex-direction:row-reverse;'+
+          'border-right:1px solid #64748b;';
+
+        right.style.cssText =
+          'width:50%;display:flex;';
+
+        for(const [value,color,name] of [
+
+          [r.direct,'#527da8','직접효과'],
+
+          [r.indirect,'#d5a04c','간접효과']
+
+        ]){
+
+          const bar = document.createElement('div');
+
+          bar.style.cssText =
+            'height:100%;flex-shrink:0;'+
+            'background:'+color+';'+
+            'width:'+
+            (Math.abs(value)/max*100)+'%;';
+
+          bar.title =
+            name+': '+signed(value)+'%p';
+
+          if(value<0)
+            left.append(bar);
+          else
+            right.append(bar);
+
+        }
+
+        track.append(left,right);
+
+        const detail = text(
+          'small',
+          '직접 '+signed(r.direct)+'%p / '+
+          '간접 '+signed(r.indirect)+'%p'
+        );
+
+        item.append(label,track,detail);
+
+        target.append(item);
+
+      }
+
+      const axis = document.createElement('div');
+
+      axis.style.cssText =
+        'display:flex;justify-content:space-between;'+
+        'font-size:12px;color:#64748b;';
+
+      axis.append(
+        text('span','−'+num(max)+'%p'),
+        text('span','0'),
+        text('span','+'+num(max)+'%p')
+      );
+
+      target.append(axis);
+
+    }
+
+    // C. 전체 산업별 가격 변화 표
+    function renderTable(rows){
+
+      $('ext-price-rows').replaceChildren(
+
+        ...rows.map((r,i)=>{
+
+          const tr = document.createElement('tr');
+
+          const values = [
+
+            i+1,
+
+            r.code,
+
+            r.name,
+
+            signed(r.direct),
+
+            signed(r.indirect),
+
+            signed(r.total),
+
+            num(r.priceIndex)
+
+          ];
+
+          values.forEach(v=>
+            tr.append(text('td',v))
+          );
+
+          return tr;
+
+        })
+
+      );
+
+    }
+
+    // 사용자 입력 변경
+    level.onchange = refresh;
+
+    type.onchange = ()=>{
+
+      invalidate();
+      guide();
+      filter();
+
+    };
+
+    search.oninput = ()=>{
+
+      invalidate();
+      filter();
+
+    };
+
+    sector.onchange = ()=>{
+
+      invalidate();
+      validate();
+
+      status.textContent =
+        '충격 변화율을 설정하고 분석하세요.';
+
+    };
+
+    shock.oninput = ()=>{
+
+      invalidate();
+      validate();
+
+      status.textContent =
+        '충격 변화율을 확인하세요.';
+
+    };
+
+    // 초기화
+    reset.onclick = ()=>{
+
+      invalidate();
+
+      level.value = 'large';
+      type.value = 'import';
+      search.value = '';
+      shock.value = '10';
+
+      refresh();
+
+    };
+
+    // 가격모형 실행
+    run.onclick = async ()=>{
+
+      if(!validate()) return;
+
+      const token = ++seq;
+
+      busy = true;
+      run.disabled = true;
+      results.hidden = true;
+
+      status.textContent =
+        '가격 파급효과 계산 중…';
+
+      try{
+
+        const r = await call('ext_price',{
+
+          level:level.value,
+
+          code:sector.value,
+
+          shockType:type.value,
+
+          shock:Number(shock.value)
+
+        });
+
+        if(token!==seq) return;
+
+        renderCards(r);
+        renderChart(r.rows);
+        renderTable(r.rows);
+
+        results.hidden = false;
+
+        status.textContent =
+          '계산 완료 · '+r.rows.length+
+          '개 국내 생산 부문 · 행렬 검증 통과';
+
+      }catch(e){
+
+        if(token===seq){
+
+          results.hidden = true;
+
+          status.textContent =
+            '계산 실패: '+e.message;
+
+        }
+
+      }finally{
+
+        if(token===seq){
+
+          busy = false;
+          validate();
+
+        }
+
+      }
+
+    };
+
+    // 기존 데이터 로더 완료 후 가격모형 활성화
+    const loader = $('load-extended');
+
+    const original =
+      loader.onclick || loadExtendedWorkbooks;
+
+    loader.onclick = async function(e){
+
+      await original.call(this,e);
+
+      if(extReady){
+
+        await refresh();
+
+      }
+
+    };
+
+    if(extReady) refresh();
+
+  }
+
+  if(document.readyState==='loading'){
+
+    document.addEventListener(
+      'DOMContentLoaded',
+      bindPriceModel
+    );
+
+  }else{
+
+    bindPriceModel();
+
+  }
+
+})();
+
+
