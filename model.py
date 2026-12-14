@@ -521,3 +521,188 @@ def ext_portfolio(payload):
         'imports':budget*averages['importCoefficient'],
         'valueAdded':budget*averages['valueAddedCoefficient']
     })
+
+
+# ==================================================
+# 신규 기능 3: 산업별 비용 충격 및 가격 파급효과
+# Leontief Price Model
+# ==================================================
+
+def ext_price(payload):
+
+    p = json.loads(payload)
+
+    level = p['level']
+    code = str(p['code'])
+    shock_type = p['shockType']
+    shock = float(p['shock']) / 100
+
+    if level not in EXT_COUNTS:
+        raise ValueError('지원하지 않는 산업분류입니다.')
+
+    if level not in ext_books:
+        raise ValueError('Excel 데이터를 먼저 인식하세요.')
+
+    if not np.isfinite(shock) or shock < -1:
+        raise ValueError('충격 변화율을 확인하세요.')
+
+    b = ext_books[level]
+    n = EXT_COUNTS[level]
+
+    base = b['국산투입계수(Ad)']
+
+    cs = [str(c) for c in base[4][2:2+n]]
+
+    if len(set(cs)) != n:
+        raise ValueError('상품코드 검증 실패')
+
+    if code not in cs:
+        raise ValueError('존재하지 않는 상품입니다.')
+
+    def indexes(rows):
+        return (
+            {
+                str(r[0]): i
+                for i, r in enumerate(rows[6:], 6)
+                if r[0] is not None
+            },
+            {
+                str(c): i
+                for i, c in enumerate(rows[4])
+                if c is not None
+            }
+        )
+
+    def matrix(sheet):
+        rows = b[sheet]
+        ri, ci = indexes(rows)
+
+        mat = np.array([
+            [rows[ri[r]][ci[c]] for c in cs]
+            for r in cs
+        ], dtype=float)
+
+        if not np.isfinite(mat).all():
+            raise ValueError('행렬 데이터 오류: ' + sheet)
+
+        return mat
+
+    # 국산·수입투입계수 및 생산유발계수
+    ad = matrix('국산투입계수(Ad)')
+    am = matrix('수입투입계수(Am)')
+    l = matrix('생산유발계수')
+
+    # 생산유발계수 검증
+    residual = float(np.max(np.abs(
+        (np.eye(n) - ad) @ l - np.eye(n)
+    )))
+
+    if residual > 1e-8:
+        raise ValueError('생산유발계수 검증 실패')
+
+    # 상품명 및 총산출액
+    total = b['A표_총거래표(생산자)']
+    tr, tc = indexes(total)
+
+    names = [
+        str(total[tr[c]][1]).strip()
+        for c in cs
+    ]
+
+    outputs = np.array([
+        total[tr[c]][tc['9310']]
+        for c in cs
+    ], dtype=float)
+
+    i = cs.index(code)
+
+    # 최초 비용 충격 벡터
+    direct = np.zeros(n)
+
+    # 1. 특정 수입품 가격 변화
+    if shock_type == 'import':
+
+        direct = am[i, :] * shock
+
+    # 2. 특정 산업 임금 변화
+    elif shock_type == 'wage':
+
+        if outputs[i] <= 0:
+            raise ValueError('총산출액이 없는 산업입니다.')
+
+        a = b['총투입계수(A)']
+        ar, ac = indexes(a)
+
+        wage_rate = float(
+            a[ar['9610']][ac[code]]
+        )
+
+        direct[i] = wage_rate * shock
+
+    # 3. 특정 산업의 외생적 단위비용 변화
+    elif shock_type == 'cost':
+
+        if outputs[i] <= 0:
+            raise ValueError('총산출액이 없는 산업입니다.')
+
+        direct[i] = shock
+
+    else:
+        raise ValueError('지원하지 않는 충격 유형입니다.')
+
+    # 레온티에프 가격모형
+    price = l.T @ direct
+
+    # 간접 가격 파급효과
+    indirect = price - direct
+
+    if not np.isfinite(price).all():
+        raise ValueError('가격모형 계산 오류')
+
+    if np.any(1 + price[outputs > 0] < 0):
+        raise ValueError('음의 가격이 발생하는 충격입니다.')
+
+    result = []
+
+    for j, c in enumerate(cs):
+
+        if outputs[j] <= 0:
+            continue
+
+        result.append({
+            'code': c,
+            'name': names[j],
+            'direct': float(direct[j] * 100),
+            'indirect': float(indirect[j] * 100),
+            'total': float(price[j] * 100),
+            'priceIndex': float(100 + price[j] * 100),
+            'output': float(outputs[j])
+        })
+
+    # 가격 변화 절댓값 기준 정렬
+    result.sort(
+        key=lambda r: abs(r['total']),
+        reverse=True
+    )
+
+    # 총산출액 가중평균 가격 변화율
+    mask = outputs > 0
+
+    average = float(
+        np.average(
+            price[mask],
+            weights=outputs[mask]
+        ) * 100
+    )
+
+    return emit({
+        'level': level,
+        'code': code,
+        'name': names[i],
+        'shockType': shock_type,
+        'shock': shock * 100,
+        'unit': '%',
+        'average': average,
+        'residual': residual,
+        'rows': result
+    })
