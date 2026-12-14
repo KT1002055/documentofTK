@@ -1197,7 +1197,336 @@ if(document.readyState === 'loading'){
 
     }
 
-    // 사용자 입력 변경
+    
+    // ==============================================
+    // D. 투자 포트폴리오의 가격 충격 노출도
+    // ==============================================
+
+    let lastPriceResult = null;
+
+    function renderPortfolioExposure(r){
+
+      lastPriceResult = r;
+
+      const panel = $('ext-exposure-results');
+      const message = $('ext-exposure-status');
+
+      if(!panel || !message) return;
+
+      panel.hidden = true;
+
+      // 산업분류 일치 여부 확인
+      const portfolioLevel = $('ext-level');
+
+      if(!extReady || portfolioLevel.disabled){
+
+        message.textContent =
+          '포트폴리오 데이터를 먼저 불러오세요.';
+
+        return;
+
+      }
+
+      if(portfolioLevel.value !== r.level){
+
+        message.textContent =
+          '3-2와 3-3의 산업분류를 동일하게 설정하세요.';
+
+        return;
+
+      }
+
+      const items = [];
+      let totalWeight = 0;
+
+      // 기존 포트폴리오 산업 및 투자 비중 가져오기
+      for(let i=1; i<=4; i++){
+
+        const sectorInput = $('ext-p-sector-'+i);
+        const weightInput = $('ext-p-weight-'+i);
+
+        if(sectorInput.disabled || weightInput.disabled){
+
+          message.textContent =
+            '포트폴리오 데이터 준비 중입니다.';
+
+          return;
+
+        }
+
+        const code = sectorInput.value;
+        const weight = Number(weightInput.value);
+
+        if(
+          weightInput.value.trim() === '' ||
+          !Number.isFinite(weight) ||
+          weight < 0 ||
+          weight > 100
+        ){
+
+          message.textContent =
+            '투자 비중은 0~100%로 설정하세요.';
+
+          return;
+
+        }
+
+        totalWeight += weight;
+
+        if(weight === 0) continue;
+
+        if(!code){
+
+          message.textContent =
+            '투자 대상 산업을 선택하세요.';
+
+          return;
+
+        }
+
+        items.push({code,weight});
+
+      }
+
+      // 투자 비중 합계 검증
+      if(Math.abs(totalWeight-100)>1e-8){
+
+        message.textContent =
+          '투자 비중의 합계가 100%여야 합니다.';
+
+        return;
+
+      }
+
+      // 산업 중복 선택 검증
+      if(new Set(items.map(x=>x.code)).size !== items.length){
+
+        message.textContent =
+          '동일한 산업을 중복 선택할 수 없습니다.';
+
+        return;
+
+      }
+
+      // 가격모형 계산 결과 연결
+      const rows = [];
+
+      for(const item of items){
+
+        const priceRow = r.rows.find(
+          x => String(x.code) === String(item.code)
+        );
+
+        if(!priceRow){
+
+          message.textContent =
+            '선택 산업의 가격 분석 결과가 없습니다.';
+
+          return;
+
+        }
+
+        if(![
+          priceRow.direct,
+          priceRow.indirect,
+          priceRow.total
+        ].every(Number.isFinite)){
+
+          message.textContent =
+            '가격 분석 수치를 확인하세요.';
+
+          return;
+
+        }
+
+        const w = item.weight / 100;
+
+        rows.push({
+
+          code: item.code,
+          name: priceRow.name,
+          weight: item.weight,
+
+          direct: priceRow.direct,
+          indirect: priceRow.indirect,
+          total: priceRow.total,
+
+          weightedDirect: w * priceRow.direct,
+          weightedIndirect: w * priceRow.indirect,
+
+          contribution: w * priceRow.total
+
+        });
+
+      }
+
+      // 포트폴리오 가중평균 계산
+      const direct = rows.reduce(
+        (sum,x)=>sum+x.weightedDirect,0
+      );
+
+      const indirect = rows.reduce(
+        (sum,x)=>sum+x.weightedIndirect,0
+      );
+
+      const exposure = rows.reduce(
+        (sum,x)=>sum+x.contribution,0
+      );
+
+      const highest = [...rows].sort(
+        (a,b)=>
+          Math.abs(b.contribution) -
+          Math.abs(a.contribution)
+      )[0];
+
+      // 결과 요약 카드
+      const cards = [
+
+        ['가중평균 가격 충격 노출도',
+          signed(exposure),'%'],
+
+        ['가중평균 직접효과',
+          signed(direct),'%p'],
+
+        ['가중평균 간접효과',
+          signed(indirect),'%p'],
+
+        ['최대 충격 기여 산업',
+          highest ? highest.name : '없음','']
+
+      ];
+
+      $('ext-exposure-cards').replaceChildren(
+
+        ...cards.map(([label,value,unit])=>{
+
+          const el = text('div',label);
+
+          el.className = 'card';
+
+          el.append(
+            text('strong',value),
+            text('span',unit)
+          );
+
+          return el;
+
+        })
+
+      );
+
+      // 산업별 가격 충격 기여도 표
+      $('ext-exposure-rows').replaceChildren(
+
+        ...rows.map(x=>{
+
+          const tr = document.createElement('tr');
+
+          [
+
+            x.name,
+            num(x.weight),
+            signed(x.direct),
+            signed(x.indirect),
+            signed(x.total),
+            signed(x.contribution)
+
+          ].forEach(v=>tr.append(text('td',v)));
+
+          return tr;
+
+        })
+
+      );
+
+      $('ext-exposure-total').textContent =
+        signed(exposure)+'%';
+
+      // 산업별 충격 기여도 그래프
+      const chart = $('ext-exposure-chart');
+
+      chart.replaceChildren();
+
+      const max = Math.max(
+        0.000001,
+        ...rows.map(x=>Math.abs(x.contribution))
+      );
+
+      for(const x of rows){
+
+        const item = document.createElement('div');
+
+        item.style.margin = '14px 0';
+
+        const label = text(
+          'div',
+          x.name+' · '+signed(x.contribution)+'%p'
+        );
+
+        const track = document.createElement('div');
+
+        track.style.cssText =
+          'height:22px;background:#e5e7eb;'+
+          'border-radius:4px;overflow:hidden;'+
+          'margin:6px 0;';
+
+        const bar = document.createElement('div');
+
+        bar.style.cssText =
+          'height:100%;background:'+
+          (x.contribution >= 0
+            ? '#527da8'
+            : '#529b91')+
+          ';width:'+
+          (Math.abs(x.contribution)/max*100)+'%;';
+
+        track.append(bar);
+        item.append(label,track);
+        chart.append(item);
+
+      }
+
+      chart.append(text(
+        'small',
+        '막대 길이는 기여도의 절댓값을 나타냅니다.'
+      ));
+
+      message.textContent =
+        '현재 포트폴리오 연계 분석 완료 · '+
+        rows.length+'개 산업';
+
+      panel.hidden = false;
+
+    }
+
+    // 투자 비중 변경 시 자동 재계산
+    function refreshPortfolioExposure(){
+
+      if(lastPriceResult && !results.hidden){
+
+        renderPortfolioExposure(lastPriceResult);
+
+      }
+
+    }
+
+    $('ext-portfolio-section').addEventListener(
+      'input',refreshPortfolioExposure
+    );
+
+    $('ext-portfolio-section').addEventListener(
+      'change',refreshPortfolioExposure
+    );
+
+    $('ext-portfolio-reset').addEventListener(
+      'click',refreshPortfolioExposure
+    );
+
+    $('ext-level').addEventListener(
+      'change',refreshPortfolioExposure
+    );
+
+// 사용자 입력 변경
     level.onchange = refresh;
 
     type.onchange = ()=>{
