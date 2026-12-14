@@ -494,7 +494,81 @@
 
       </div>
 
-      <p class="note">
+      
+      <!-- ======================================== -->
+      <!-- 투자 포트폴리오와 가격모형 연계 -->
+      <!-- ======================================== -->
+
+      <hr>
+
+      <h4>D. 투자 포트폴리오의 가격 충격 노출도</h4>
+
+      <p>
+        3-2에서 설정한 산업별 투자 비중과
+        가격 파급효과 분석 결과를 결합하여
+        포트폴리오의 외부 비용 충격 노출도를
+        계산합니다.
+      </p>
+
+      <p id="ext-exposure-status" role="status">
+        포트폴리오를 먼저 구성하세요.
+      </p>
+
+      <div id="ext-exposure-results" hidden>
+
+        <div id="ext-exposure-cards"
+             class="cards"></div>
+
+        <div class="scroll">
+
+          <table>
+
+            <caption>
+              산업별 가격 충격 기여도
+            </caption>
+
+            <thead>
+              <tr>
+                <th>산업명</th>
+                <th>투자 비중 (%)</th>
+                <th>직접효과 (%p)</th>
+                <th>간접효과 (%p)</th>
+                <th>총효과 (%)</th>
+                <th>가중 기여도 (%p)</th>
+              </tr>
+            </thead>
+
+            <tbody id="ext-exposure-rows"></tbody>
+
+            <tfoot>
+              <tr>
+                <th>합계</th>
+                <th>100%</th>
+                <th colspan="3">가중평균 가격 변화율</th>
+                <th id="ext-exposure-total"></th>
+              </tr>
+            </tfoot>
+
+          </table>
+
+        </div>
+
+        <h4>산업별 가격 충격 기여도 비교</h4>
+
+        <div id="ext-exposure-chart"></div>
+
+        <p class="note">
+          투자 비중을 변경하면 결과가 자동으로
+          갱신됩니다.
+          본 지표는 산업별 생산자가격 변화율의
+          투자 비중 가중평균이며,
+          실제 투자 손실률이나 위험 발생 확률을
+          의미하지 않습니다.
+        </p>
+
+      </div>
+
+<p class="note">
         기준연도 가격지수는 100입니다.
         산업별 투입계수가 일정하며 비용 변화가
         생산자가격에 완전히 전가된다고 가정합니다.
