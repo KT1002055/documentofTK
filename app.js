@@ -1614,6 +1614,8 @@ if(document.readyState === 'loading'){
 
         results.hidden = false;
 
+        renderPortfolioExposure(r);
+       
         status.textContent =
           '계산 완료 · '+r.rows.length+
           '개 국내 생산 부문 · 행렬 검증 통과';
