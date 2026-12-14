@@ -142,6 +142,35 @@ async function handle({id,type,payload}) {
 
       }
 
+
+    // ==============================================
+    // 신규 기능 3: 산업별 비용 충격 및 가격 파급효과
+    // ==============================================
+    } else if(type==='ext_price') {
+
+      if(!py)
+        throw Error('Python 실행 환경이 준비되지 않았습니다.');
+
+      if(!['basic','large','medium','small'].includes(payload.level))
+        throw Error('지원하지 않는 산업분류입니다.');
+
+      py.globals.set(
+        'ext_price_input',
+        JSON.stringify(payload)
+      );
+
+      try {
+
+        result=await py.runPythonAsync(
+          'ext_price(ext_price_input)'
+        );
+
+      } finally {
+
+        py.globals.delete('ext_price_input');
+
+      }
+
 // 기존 최종수요 충격 분석 기능
     } else {
 
